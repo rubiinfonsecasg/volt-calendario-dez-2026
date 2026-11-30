@@ -17,27 +17,22 @@ jobs:
       - name: Decode base64 into public PDF and DOCX
         run: |
           python3 <<'PY'
-          import base64, hashlib
+          import base64, hashlib, sys
           from pathlib import Path
 
           src = Path("_build/volt-roteiros")
-          targets = [
-              Path("roteiros"),
-              Path("volt-calendario-dez-2026/roteiros"),
-              Path("volt/dezembro-2026/roteiros"),
-          ]
-          # Only write destinations that make sense in this repo:
-          # - dedicated calendar repo has roteiros/ at root
-          # - user site has the two published copies
-          existing_roots = []
           if Path("volt-calendario-dez-2026").is_dir() or Path("volt").is_dir():
               dests = [Path("volt-calendario-dez-2026/roteiros"), Path("volt/dezembro-2026/roteiros")]
           else:
               dests = [Path("roteiros")]
 
           changed = False
-          for b64_path in sorted(src.glob("*.b64")):
-              name = b64_path.name[:-4]  # strip .b64
+          found = list(sorted(src.glob("*.b64")))
+          if not found:
+              print("no .b64 files in", src.resolve(), file=sys.stderr)
+              sys.exit(1)
+          for b64_path in found:
+              name = b64_path.name[:-4]
               data = base64.b64decode(b64_path.read_text().strip())
               for dest in dests:
                   dest.mkdir(parents=True, exist_ok=True)
@@ -49,6 +44,7 @@ jobs:
                   print("wrote", out, "sha256", hashlib.sha256(data).hexdigest(), "bytes", len(data))
                   changed = True
           Path("/tmp/volt-roteiros-changed").write_text("yes" if changed else "no")
+          print("dests", dests, "changed", changed)
           PY
       - name: Commit decoded files
         run: |
@@ -58,10 +54,22 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- "roteiros" "volt-calendario-dez-2026/roteiros" "volt/dezembro-2026/roteiros" 2>/dev/null || true
+          added=0
+          for d in roteiros volt-calendario-dez-2026/roteiros volt/dezembro-2026/roteiros; do
+            if [ -d "$d" ]; then
+              git add -f -- "$d"
+              added=1
+            fi
+          done
+          if [ "$added" -ne 1 ]; then
+            echo "No destination folders to add" >&2
+            exit 1
+          fi
+          git status --short
           if git diff --cached --quiet; then
-            echo "Nothing to commit"
-            exit 0
+            echo "Files were written but not staged. Check gitignore." >&2
+            git check-ignore -v roteiros/* volt-calendario-dez-2026/roteiros/* volt/dezembro-2026/roteiros/* || true
+            exit 1
           fi
           git commit -m "feat: PDF e DOCX públicos dos roteiros de gravação da Volt (decodificados)"
           git push
